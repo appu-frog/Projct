@@ -1,7 +1,8 @@
 /* Базовые стили MVP (§13). Крупные красные цифры итога — с читаемым контрастом,
    цвет не единственный носитель смысла (рядом текстовая подпись). */
 * { box-sizing: border-box; }
-body { font-family: system-ui, sans-serif; margin: 0; color: #1c1c1c; }
+/* Фон задан явно: вид не должен зависеть от тёмной темы окна браузера. */
+body { font-family: system-ui, sans-serif; margin: 0; color: #1c1c1c; background: #fff; }
 
 .top-nav { display: flex; gap: 8px; padding: 12px; border-bottom: 1px solid #ddd; }
 .top-nav button { padding: 8px 14px; cursor: pointer; }

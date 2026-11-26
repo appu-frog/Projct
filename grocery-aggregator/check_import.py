@@ -79,7 +79,7 @@ ok = parse_requirements(xlsx([
     COLUMNS,
     ["Вода", 1, "1,5", "л", "0,1", ""],                       # текстовые ячейки, л
     ["Сыр", 2, 0.25, "кг", None, "Выдержка не менее 6 месяцев"],  # числовая ячейка, кг
-    ["Кефир", 3, 2.01, "Л", 50, ""],                           # 2,01 л — ровно 2010 (не 2009,999…)
+    ["Кефир", 3, 2.01, "Л", "0,05", ""],                       # 2,01 л — ровно 2010 (не 2009,999…)
     ["Молоко", "2", "1000", " мл ", "  ", "Жирность 3,2%;Ржаный"],
     ["Чай", 1, 100, "г", 0, ""],                               # допуск 0 — это 0, а не «точный размер»
     ["<img src=x onerror=alert(1)>", 1, 100, "г", "", ""],     # содержимое ячейки — просто текст
@@ -93,14 +93,22 @@ check("корректные: литры → миллилитры, килогра
 check("корректные: 2,01 л даёт ровно 2010.0 (наивное умножение дало бы 2009.9999999999998)",
       r[2].package_size == 2010.0 and repr(r[2].package_size) == "2010.0", repr(r[2].package_size))
 check("корректные: количество, характеристики, допуск 0",
-      (r[3].quantity, r[3].required_attributes, r[5].tolerance, r[5].package_size)
-      == (2, ["Жирность 3,2%", "Ржаный"], 0.0, 100.0))
+      (r[3].quantity, r[3].required_attributes, r[4].tolerance, r[4].package_size)
+      == (2, ["Жирность 3,2%", "Ржаный"], 0.0, 100.0),
+      f"{(r[3].quantity, r[3].required_attributes, r[4].tolerance, r[4].package_size)}")
 check("корректные: исходный текст строки сохранён рядом с нормализованными значениями",
       r[0].raw_row == {"Название": "Вода", "Количество упаковок": "1", "Размер упаковки": "1,5",
                        "Единица": "л", "Допуск размера": "0,1", "Обязательные характеристики": ""}
       and r[1].raw_row["Размер упаковки"] == "0.25" and r[0].source_row == 2, f"{r[0].raw_row}")
 check("корректные: HTML в ячейке не интерпретируется, хранится как текст",
       r[5].name == "<img src=x onerror=alert(1)>", r[5].name)
+
+mixed = parse_requirements(xlsx([COLUMNS, ["Вода", 1, "1,5", "л", "100", ""]]))
+check("корректные: допуск ≥ размера (похоже на путаницу единиц) → импортировано с предупреждением",
+      len(mixed.requirements) == 1 and mixed.requirements[0].tolerance == 100000.0
+      and len(mixed.notices) == 1 and mixed.notices[0]["row"] == 2
+      and "не меньше" in mixed.notices[0]["message"] and "в той же единице" in mixed.notices[0]["message"],
+      f"{mixed.notices}")
 
 # --- 3. Заголовки --------------------------------------------------------
 valid_rows = [COLUMNS, row(), row("Хлеб", 1, 400, "г", 50, "Ржаной")]
@@ -142,8 +150,21 @@ check("заголовки: лишний именованный столбец н
       len(extra.requirements) == 2 and len(extra.notices) == 1 and "«Комментарий»" in extra.notices[0]["message"],
       f"{extra}")
 
+unlabeled = parse_requirements(xlsx([COLUMNS, row("Вода", 1, "1,5", "л", None, ""), row("Хлеб", 1) + ["заметка"]]))
+check("заголовки: значения в столбце без заголовка не теряются молча — есть предупреждение",
+      [x.name for x in unlabeled.requirements] == ["Вода", "Хлеб"] and not unlabeled.errors
+      and len(unlabeled.notices) == 1 and "В столбце G нет заголовка" in unlabeled.notices[0]["message"],
+      f"{unlabeled.notices} {unlabeled.errors}")
+
+check("заголовки: ключи исходного текста — канонические названия столбцов (регистр заголовка в файле любой)",
+      lower.requirements[0].raw_row == {"Название": "Молоко", "Количество упаковок": "1", "Размер упаковки": "1000",
+                                        "Единица": "мл", "Допуск размера": "", "Обязательные характеристики": ""},
+      f"{lower.requirements[0].raw_row}")
+
+empty_sheet = parse_requirements(xlsx([None]))
 check("заголовки: пустой лист → ошибка «Файл пуст»",
-      not parse_requirements(b"").requirements and parse_requirements(io.BytesIO(xlsx([None])).getvalue()).errors[0]["errors"][0].startswith("Файл пуст"))
+      empty_sheet.errors[0]["scope"] == "file" and empty_sheet.errors[0]["errors"][0].startswith("Файл пуст"),
+      f"{empty_sheet.errors}")
 
 only_header = parse_requirements(xlsx([COLUMNS]))
 check("заголовки: только заголовок, без строк → 0 требований и 0 ошибок",
@@ -166,13 +187,15 @@ cases = [
     row(unit="шт", tol=None),                     # 14 неподдерживаемая единица
     row(unit="л", tol="2,500"),                   # 15 неоднозначный допуск
     row(size="2,500", tol=None),                  # 16 неоднозначный размер
-    row("", None, None, None),                    # 17 не заполнены обязательные поля
+    row("Молоко", None, None, None),              # 17 заполнено только название
     row(unit="литры", tol=None),                  # 18 единица записана словом
     row("Сыр", 1, "1,0001", "кг", None),          # 19 корректная: 1000,1 г
     row("Сыр", 1, "0,500", "кг", None),           # 20 корректная: 500 г (ведущий ноль — не разряд тысяч)
     None,                                         # 21 пустая строка — пропускается
     row("Вода", 1, 1, "л", 0),                    # 22 корректная: 1000 мл, допуск 0
-    row() + ["заметка вне шаблона"],              # 23 заполнен только столбец без заголовка
+    row("", None, None, None, None, "") + ["заметка вне шаблона"],  # 23 заполнен только столбец без заголовка
+    row("", "", "", "", "", ""),                  # 24 строка из пустых ячеек — пропускается
+    row("", 1, 1000, "мл", None),                 # 25 не заполнено название
 ]
 bad_rows = parse_requirements(xlsx([COLUMNS] + cases))
 reqs, errs = bad_rows.requirements, bad_rows.errors
@@ -181,9 +204,10 @@ check("строки: корректные строки импортирован�
 check("строки: (19, 20) — 1,0001 кг и 0,500 кг",
       (reqs[1].package_size, reqs[2].package_size, reqs[2].unit) == (1000.1, 500.0, "г"))
 check("строки: ошибочные строки не удалены молча — по каждой есть ошибка с номером строки",
-      [e["row"] for e in errs] == list(range(3, 18)) + [23] and all(e["scope"] == "row" for e in errs),
+      [e["row"] for e in errs] == list(range(3, 19)) + [23, 25] and all(e["scope"] == "row" for e in errs),
       f"{[e['row'] for e in errs]}")
-check("строки: пустая строка 21 пропущена без ошибки", 21 not in [e["row"] for e in errs])
+check("строки: пустые строки 21 и 24 пропущены без ошибки",
+      not {21, 24} & {e["row"] for e in errs})
 
 expect = {
     3: ("«Количество упаковок»", "дробное"), 4: ("«Количество упаковок»", "дробное"),
@@ -194,17 +218,18 @@ expect = {
     12: ("«Допуск размера»", "отрицательным"), 13: ("«Допуск размера»", "не число"),
     14: ("«Единица»", "мл, л, г или кг"), 15: ("«Допуск размера»", "неоднозначное"),
     16: ("«Размер упаковки»", "неоднозначное"), 18: ("«Единица»", "мл, л, г или кг"),
-    23: (None, "нет данных в столбцах шаблона"),
+    23: (None, "нет данных в столбцах шаблона"), 25: ("«Название»", "не заполнен"),
 }
 by_row = {e["row"]: e for e in errs}
-wrong = {n: e["errors"] for n, (column, word) in expect.items()
-         if not (len(e := by_row.get(n, {"errors": []}))["errors"]) == 1
-                 and word in e["errors"][0] and (column is None or column in e["errors"][0]))}
-check("строки: сообщение называет столбец и причину (по 18 ошибочным строкам)", not wrong, f"{wrong}")
+wrong = {}
+for n, (column, word) in expect.items():
+    found = by_row.get(n, {"errors": []})["errors"]
+    if not (len(found) == 1 and word in found[0] and (column is None or column in found[0])):
+        wrong[n] = found
+check(f"строки: сообщение называет столбец и причину (по {len(expect)} ошибочным строкам)", not wrong, f"{wrong}")
 check("строки: в строке 17 перечислены все незаполненные обязательные поля",
-      len(by_row[17]["errors"]) == 4
-      and [s.split("«")[1].split("»")[0] for s in by_row[17]["errors"]]
-      == ["Название", "Количество упаковок", "Размер упаковки", "Единица"], f"{by_row[17]['errors']}")
+      [s.split("«")[1].split("»")[0] for s in by_row[17]["errors"]]
+      == ["Количество упаковок", "Размер упаковки", "Единица"], f"{by_row[17]['errors']}")
 check("строки: к ошибке приложен исходный текст строки",
       by_row[3]["raw"] == {"Название": "Хлеб", "Количество упаковок": "2,5", "Размер упаковки": "400",
                            "Единица": "г", "Допуск размера": "50", "Обязательные характеристики": ""},
@@ -244,7 +269,7 @@ storage._path = TMP / "api_state.json"
 try:
     from backend.main import app
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://testserver/api") as client:
         template = client.get("/template/download")
         check("API: шаблон скачивается как файл .xlsx", template.status_code == 200
               and template.headers["content-type"].startswith(XLSX_MIME)

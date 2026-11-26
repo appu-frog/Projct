@@ -123,6 +123,15 @@ def parse_requirements(file_bytes: bytes) -> ImportResult:
     canonical_columns = [(name, column_of.get(_norm_header(name)))
                          for name in COLUMNS]
 
+    # Значения в столбце без заголовка прочитать нельзя — о потере сообщаем, а не молчим.
+    unlabeled = sorted({col for row, col in cells if row > HEADER_ROW and col not in header})
+    if unlabeled:
+        letters = ", ".join(get_column_letter(col) for col in unlabeled)
+        if len(unlabeled) == 1:
+            notices.append({"row": HEADER_ROW, "message": f"В столбце {letters} нет заголовка — его значения не учитываются."})
+        else:
+            notices.append({"row": HEADER_ROW, "message": f"В столбцах {letters} нет заголовков — их значения не учитываются."})
+
     requirements: list[Requirement] = []
     errors: list[dict[str, Any]] = []
     for row_num in sorted({row for row, _ in cells if row > HEADER_ROW}):
@@ -136,8 +145,19 @@ def parse_requirements(file_bytes: bytes) -> ImportResult:
         requirement, problems = _parse_row(row_num, raw)
         if problems:
             errors.append(_error("row", row_num, raw, problems))
-        else:
-            requirements.append(requirement)
+            continue
+        if requirement.tolerance is not None and requirement.tolerance >= requirement.package_size:
+            # Допуск указывается в единице столбца «Единица»: «1,5 л» с допуском «100» —
+            # это 100 л, а не 100 мл. Похоже на путаницу единиц — сообщаем, не блокируя.
+            notices.append({
+                "row": row_num,
+                "message": (
+                    f"«Допуск размера» = {raw['Допуск размера']} не меньше «Размер упаковки» = "
+                    f"{raw['Размер упаковки']} {raw['Единица']}. Проверьте, что допуск указан "
+                    "в той же единице, что и размер."
+                ),
+            })
+        requirements.append(requirement)
 
     return ImportResult(requirements, errors, notices)
 
@@ -171,6 +191,11 @@ def _read_cells(file_bytes: bytes) -> dict[tuple[int, int], str]:
 
 
 def _unreadable_message(file_bytes: bytes) -> str:
+    if not file_bytes:
+        return (
+            "Файл пуст: в нём нет данных. Заполните список по шаблону "
+            "(«Скачать пример шаблона») и загрузите снова."
+        )
     if file_bytes[:8] == _OLE2_MAGIC:
         return (
             "Файл не является книгой Excel (.xlsx): похоже, это книга в старом формате .xls. "
@@ -312,7 +337,7 @@ def _parse_row(row_num: int, raw: dict[str, str]) -> tuple[Requirement | None, l
     requirement = Requirement(
         name=raw["Название"],
         quantity=int(quantity),
-        # Decimal: 1,13 л даёт ровно 1130, без ошибок двоичной дроби.
+        # Decimal: 2,01 л даёт ровно 2010, а не 2009,9999999999998.
         package_size=float(size * factor),
         unit=UNIT_TO_BASE[unit],
         tolerance=float(tolerance * factor) if tolerance is not None else None,  # None = точный размер
