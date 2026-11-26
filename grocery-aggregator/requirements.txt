@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+openpyxl
+pydantic
+python-multipart
+httpx
