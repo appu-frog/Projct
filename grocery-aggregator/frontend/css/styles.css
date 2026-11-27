@@ -24,6 +24,8 @@ h2 { font-size: 18px; margin-top: 24px; }
 .raw-line { color: #555; font-size: 13px; }
 
 .primary { padding: 12px 24px; font-size: 16px; cursor: pointer; }
+.compare-error { color: #b00020; margin-top: 8px; }
+.compare-error:empty { display: none; }
 .stale { color: #8a6d00; margin-top: 12px; }
 
 table { border-collapse: collapse; width: 100%; }

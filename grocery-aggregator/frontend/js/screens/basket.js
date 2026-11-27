@@ -18,15 +18,19 @@ export function renderBasketScreen(root) {
       <div id="requirements-table" class="requirements"></div>
 
       <button id="compare-btn" class="primary">Сравнить корзину</button>
+      <div id="compare-note" class="compare-error" role="alert"></div>
       <div id="stale-note" class="stale hidden">Список изменён. Обновите сравнение.</div>
     </section>
   `;
+
+  const NOT_LOADED_TEXT = "Список покупок ещё не загружен. Загрузите файл Excel или скачайте пример шаблона.";
 
   const fileInput = root.querySelector("#excel-input");
   const errorsBox = root.querySelector("#import-errors");
   const tableBox = root.querySelector("#requirements-table");
   const addressLine = root.querySelector("#address-line");
   const compareBtn = root.querySelector("#compare-btn");
+  const compareNote = root.querySelector("#compare-note");
   const staleNote = root.querySelector("#stale-note");
 
   api.getSettings().then((s) => {
@@ -37,7 +41,7 @@ export function renderBasketScreen(root) {
 
   // Загруженный список живёт в хранилище: показать его же после возврата на экран,
   // чтобы сравнивался тот список, который видит пользователь.
-  tableBox.innerHTML = "<p>Список покупок ещё не загружен. Загрузите файл Excel или скачайте пример шаблона.</p>";
+  tableBox.innerHTML = `<p>${NOT_LOADED_TEXT}</p>`;
   api.getRequirements().then(showImport).catch(() => {});
 
   fileInput.addEventListener("change", async () => {
@@ -107,7 +111,7 @@ export function renderBasketScreen(root) {
           ? "Нет ни одной корректной строки — исправьте ошибки выше и загрузите файл снова."
           : afterUpload
             ? "В файле нет ни одной позиции. Заполните список по шаблону и загрузите снова."
-            : "Нет позиций для сравнения."
+            : NOT_LOADED_TEXT
       }</p>`;
       return;
     }
@@ -146,8 +150,18 @@ export function renderBasketScreen(root) {
     compareBtn.textContent = "Проверяем источники…";
     try {
       const settings = await api.getSettings();
-      await api.compare(settings.price_weight);
+      const result = await api.compare(settings.price_weight);
+      if (result.error) {
+        // Сравнить нечего (например, файл не принят): сообщение сервера показываем,
+        // а список остаётся несравнённым.
+        compareNote.textContent = result.error;
+        return;
+      }
+      compareNote.textContent = "";
       staleNote.classList.add("hidden");
+    } catch (err) {
+      compareNote.textContent =
+        `Не удалось запустить сравнение (${err.message}). Убедитесь, что приложение запущено, и попробуйте снова.`;
     } finally {
       compareBtn.disabled = false;
       compareBtn.textContent = "Сравнить корзину";

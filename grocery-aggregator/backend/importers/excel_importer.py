@@ -280,7 +280,11 @@ def _read_number(raw: dict[str, str], column: str, problems: list[str],
 
     match = _NUMBER_RE.match(text)
     if not match:
-        problems.append(f"в столбце {label} указано «{text}» — это не число. {HINTS[column]}")
+        hint = HINTS[column]
+        problems.append(
+            f"в столбце {label} указано «{text}» — это не число. "
+            f"{hint[0].upper() + hint[1:]}"
+        )
         return None
 
     value = Decimal(text.replace(",", "."))
